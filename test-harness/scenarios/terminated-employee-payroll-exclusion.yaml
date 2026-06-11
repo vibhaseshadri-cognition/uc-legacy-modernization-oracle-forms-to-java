@@ -1,0 +1,113 @@
+name: terminated-employee-payroll-exclusion
+description: >
+  Terminated employees must be excluded from payroll runs.
+  Validates that running payroll after an employee's termination date
+  correctly omits them from calculations and totals.
+module: payroll
+legacy_package: PKG_PAYROLL
+modern_endpoint: /api/payroll
+tags: [edge-case, payroll, termination]
+
+steps:
+  - name: Create a test employee
+    action: create
+    target: /api/employees
+    input:
+      first_name: "MARK"
+      last_name: "TERMINEE"
+      email: "mark.terminee@company.com"
+      hire_date: "2023-01-15"
+      dept_id: 31
+      job_id: 50
+      manager_emp_id: 31
+      location_code: "NYC"
+      employment_type: "FULL_TIME"
+      gender: "M"
+      starting_salary: 90000
+    expect:
+      employment_status: "ACTIVE"
+      active_flag: "Y"
+      emp_number: "EMP-*"
+    save_as: target_employee
+
+  - name: Run payroll including the active employee
+    action: create_run
+    input:
+      period_id: 1
+      run_type: "REGULAR"
+    expect:
+      status: "PENDING"
+    save_as: pre_termination_run
+
+  - name: Calculate payroll — employee should be included
+    action: calculate
+    input:
+      run_id: "{{pre_termination_run.run_id}}"
+    expect:
+      status: "CALCULATED"
+      employee_count: "> 0"
+    save_as: pre_termination_calc
+
+  - name: Verify the employee appears in payroll details
+    action: get_employee_pay
+    input:
+      run_id: "{{pre_termination_run.run_id}}"
+      emp_id: "{{target_employee.emp_id}}"
+    expect:
+      base_pay: "> 0"
+      net_pay: "> 0"
+    tolerance:
+      base_pay: 0.01
+      net_pay: 0.01
+
+  - name: Terminate the employee
+    action: terminate
+    target: /api/employees
+    input:
+      emp_id: "{{target_employee.emp_id}}"
+      termination_date: "2024-06-30"
+      reason: "VOLUNTARY"
+    expect:
+      employment_status: "TERMINATED"
+      termination_date: "2024-06-30"
+
+  - name: Create payroll run for period after termination
+    action: create_run
+    input:
+      period_id: 2
+      run_type: "REGULAR"
+    expect:
+      status: "PENDING"
+    save_as: post_termination_run
+
+  - name: Calculate payroll — terminated employee must be excluded
+    action: calculate
+    input:
+      run_id: "{{post_termination_run.run_id}}"
+    expect:
+      status: "CALCULATED"
+    save_as: post_termination_calc
+
+  - name: Verify terminated employee has no pay record
+    action: get_employee_pay
+    input:
+      run_id: "{{post_termination_run.run_id}}"
+      emp_id: "{{target_employee.emp_id}}"
+    expect:
+      error: "NOT_FOUND"
+      message: "*terminated*"
+
+  - name: Verify employee count decreased after termination
+    action: compare_counts
+    input:
+      run_id_before: "{{pre_termination_run.run_id}}"
+      run_id_after: "{{post_termination_run.run_id}}"
+    expect:
+      count_decreased: true
+
+reconciliation:
+  payroll_totals:
+    rule: post_termination_total_excludes_terminated
+    description: >
+      The total_gross of the post-termination run must NOT include the
+      terminated employee's base pay from the pre-termination run.

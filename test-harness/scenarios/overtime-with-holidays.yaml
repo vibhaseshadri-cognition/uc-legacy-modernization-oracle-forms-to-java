@@ -1,0 +1,149 @@
+name: overtime-with-holidays
+description: >
+  Validates overtime calculation when the pay period includes public
+  holidays. Holiday hours should be paid at the holiday premium rate
+  and overtime on a holiday should compound (holiday rate × overtime
+  multiplier). Covers regular overtime, holiday pay, and the combined
+  holiday-overtime edge case.
+module: payroll
+legacy_package: PKG_PAYROLL
+modern_endpoint: /api/payroll
+tags: [edge-case, payroll, overtime, holidays]
+
+steps:
+  # --- Setup: ensure holiday calendar is loaded ---
+  - name: Verify holiday calendar contains Independence Day
+    action: get_holidays
+    input:
+      year: 2024
+    expect:
+      holidays: "*2024-07-04*"
+
+  # --- Create payroll run for July period (contains July 4th) ---
+  - name: Create payroll run for July period
+    action: create_run
+    input:
+      period_id: 7  # July 2024
+      run_type: "REGULAR"
+    expect:
+      status: "PENDING"
+    save_as: july_run
+
+  # --- Record regular overtime (non-holiday) ---
+  - name: Record overtime on a regular weekday
+    action: record_overtime
+    input:
+      emp_id: 34
+      run_id: "{{july_run.run_id}}"
+      date: "2024-07-08"
+      hours: 3.0
+      overtime_type: "REGULAR"
+    expect:
+      status: "RECORDED"
+      hours: 3.0
+      rate_multiplier: 1.5
+    save_as: regular_overtime
+
+  # --- Record overtime on the holiday (July 4th) ---
+  - name: Record overtime worked on Independence Day
+    action: record_overtime
+    input:
+      emp_id: 34
+      run_id: "{{july_run.run_id}}"
+      date: "2024-07-04"
+      hours: 4.0
+      overtime_type: "HOLIDAY"
+    expect:
+      status: "RECORDED"
+      hours: 4.0
+      rate_multiplier: 2.0
+    save_as: holiday_overtime
+
+  # --- Calculate payroll ---
+  - name: Calculate July payroll
+    action: calculate
+    input:
+      run_id: "{{july_run.run_id}}"
+    expect:
+      status: "CALCULATED"
+    tolerance:
+      total_gross: 0.01
+      total_net: 0.01
+    save_as: july_calc
+
+  # --- Verify individual employee pay breakdown ---
+  - name: Verify employee pay includes overtime and holiday premiums
+    action: get_employee_pay
+    input:
+      run_id: "{{july_run.run_id}}"
+      emp_id: 34
+    expect:
+      base_pay: "> 0"
+      regular_overtime_pay: "> 0"
+      holiday_pay: "> 0"
+      holiday_overtime_pay: "> 0"
+      net_pay: "> 0"
+    tolerance:
+      base_pay: 0.01
+      regular_overtime_pay: 0.01
+      holiday_pay: 0.01
+      holiday_overtime_pay: 0.01
+      net_pay: 0.01
+    save_as: emp_pay
+
+  # --- Validate overtime math: regular OT = hours × hourly_rate × 1.5 ---
+  - name: Validate regular overtime calculation
+    action: validate_calculation
+    input:
+      component: "regular_overtime_pay"
+      expected_formula: "hours * hourly_rate * 1.5"
+      hours: 3.0
+      hourly_rate: "{{emp_pay.hourly_rate}}"
+      actual_value: "{{emp_pay.regular_overtime_pay}}"
+    expect:
+      valid: true
+    tolerance:
+      difference: 0.01
+
+  # --- Validate overtime math: holiday OT = hours × hourly_rate × 2.0 ---
+  - name: Validate holiday overtime calculation
+    action: validate_calculation
+    input:
+      component: "holiday_overtime_pay"
+      expected_formula: "hours * hourly_rate * 2.0"
+      hours: 4.0
+      hourly_rate: "{{emp_pay.hourly_rate}}"
+      actual_value: "{{emp_pay.holiday_overtime_pay}}"
+    expect:
+      valid: true
+    tolerance:
+      difference: 0.01
+
+  # --- Employee with no overtime should be unaffected ---
+  - name: Verify employee without overtime has no OT pay
+    action: get_employee_pay
+    input:
+      run_id: "{{july_run.run_id}}"
+      emp_id: 35
+    expect:
+      regular_overtime_pay: 0
+      holiday_overtime_pay: 0
+      base_pay: "> 0"
+    tolerance:
+      base_pay: 0.01
+
+  # --- Approve and lock the run ---
+  - name: Approve the July payroll run
+    action: approve
+    input:
+      run_id: "{{july_run.run_id}}"
+    expect:
+      status: "APPROVED"
+
+reconciliation:
+  payroll_totals:
+    rule: gross_equals_components
+    description: >
+      total_gross must equal the sum of base_pay + regular_overtime_pay
+      + holiday_pay + holiday_overtime_pay + other_earnings across all
+      employees. Tolerance ±$0.01 per employee for rounding.

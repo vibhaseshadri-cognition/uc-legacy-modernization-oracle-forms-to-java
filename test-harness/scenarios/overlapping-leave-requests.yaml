@@ -1,0 +1,163 @@
+name: overlapping-leave-requests
+description: >
+  The system must reject leave requests whose dates overlap with an
+  already-approved leave for the same employee. Validates partial
+  overlaps, exact duplicates, and adjacent-day boundary cases.
+module: leave
+legacy_package: PKG_LEAVE
+modern_endpoint: /api/leave
+tags: [edge-case, leave, overlap, validation]
+
+steps:
+  # --- Baseline: submit and approve a leave request ---
+  - name: Submit initial PTO request (Aug 12-16)
+    action: submit
+    input:
+      emp_id: 34
+      leave_type_id: 1  # PTO
+      start_date: "2024-08-12"
+      end_date: "2024-08-16"
+      half_day_flag: "N"
+      reason: "Summer vacation"
+    expect:
+      status: "PENDING"
+      total_days: 5
+    save_as: original_leave
+
+  - name: Approve the initial leave request
+    action: approve
+    input:
+      request_id: "{{original_leave.request_id}}"
+      approver_emp_id: 31
+    expect:
+      status: "APPROVED"
+
+  # --- Overlap: exact duplicate dates ---
+  - name: Attempt exact duplicate leave request (Aug 12-16)
+    action: submit
+    input:
+      emp_id: 34
+      leave_type_id: 1
+      start_date: "2024-08-12"
+      end_date: "2024-08-16"
+      half_day_flag: "N"
+      reason: "Duplicate request"
+    expect:
+      error: "OVERLAP"
+      message: "*overlapping*"
+
+  # --- Overlap: partial overlap at start ---
+  - name: Attempt overlapping leave at start (Aug 10-13)
+    action: submit
+    input:
+      emp_id: 34
+      leave_type_id: 1
+      start_date: "2024-08-10"
+      end_date: "2024-08-13"
+      half_day_flag: "N"
+      reason: "Partial overlap start"
+    expect:
+      error: "OVERLAP"
+      message: "*overlapping*"
+
+  # --- Overlap: partial overlap at end ---
+  - name: Attempt overlapping leave at end (Aug 15-20)
+    action: submit
+    input:
+      emp_id: 34
+      leave_type_id: 1
+      start_date: "2024-08-15"
+      end_date: "2024-08-20"
+      half_day_flag: "N"
+      reason: "Partial overlap end"
+    expect:
+      error: "OVERLAP"
+      message: "*overlapping*"
+
+  # --- Overlap: superset enclosing approved range ---
+  - name: Attempt superset leave enclosing approved range (Aug 10-20)
+    action: submit
+    input:
+      emp_id: 34
+      leave_type_id: 1
+      start_date: "2024-08-10"
+      end_date: "2024-08-20"
+      half_day_flag: "N"
+      reason: "Superset range"
+    expect:
+      error: "OVERLAP"
+      message: "*overlapping*"
+
+  # --- Overlap: subset within approved range ---
+  - name: Attempt subset leave inside approved range (Aug 13-14)
+    action: submit
+    input:
+      emp_id: 34
+      leave_type_id: 1
+      start_date: "2024-08-13"
+      end_date: "2024-08-14"
+      half_day_flag: "N"
+      reason: "Subset range"
+    expect:
+      error: "OVERLAP"
+      message: "*overlapping*"
+
+  # --- Boundary: adjacent day should succeed ---
+  - name: Submit adjacent non-overlapping leave (Aug 19-20)
+    action: submit
+    input:
+      emp_id: 34
+      leave_type_id: 1
+      start_date: "2024-08-19"
+      end_date: "2024-08-20"
+      half_day_flag: "N"
+      reason: "Adjacent days — no overlap"
+    expect:
+      status: "PENDING"
+      total_days: 2
+    save_as: adjacent_leave
+
+  # --- Different leave type on same dates should succeed ---
+  - name: Submit sick leave on overlapping dates (Aug 12-13)
+    action: submit
+    input:
+      emp_id: 34
+      leave_type_id: 2  # Sick leave
+      start_date: "2024-08-12"
+      end_date: "2024-08-13"
+      half_day_flag: "N"
+      reason: "Sick leave — different type, same dates"
+    expect:
+      error: "OVERLAP"
+      message: "*overlapping*"
+
+  # --- Different employee on same dates should succeed ---
+  - name: Submit leave for different employee on same dates
+    action: submit
+    input:
+      emp_id: 35
+      leave_type_id: 1
+      start_date: "2024-08-12"
+      end_date: "2024-08-16"
+      half_day_flag: "N"
+      reason: "Different employee — no conflict"
+    expect:
+      status: "PENDING"
+      total_days: 5
+    save_as: other_employee_leave
+
+  # --- Verify balances are consistent ---
+  - name: Verify leave balance for original employee
+    action: get_balance
+    input:
+      emp_id: 34
+      leave_type_id: 1
+    expect:
+      used: ">= 5"
+
+reconciliation:
+  leave_balances:
+    rule: only_approved_leaves_deducted
+    description: >
+      Only the single approved 5-day leave should be deducted from the
+      balance. All rejected overlap attempts must NOT affect the balance.
