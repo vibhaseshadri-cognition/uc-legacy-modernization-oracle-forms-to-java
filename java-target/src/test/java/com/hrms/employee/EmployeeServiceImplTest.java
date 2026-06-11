@@ -288,7 +288,7 @@ class EmployeeServiceImplTest {
     void promote_success() {
         Employee emp = createActiveEmployee(1L);
         emp.setJobId(10L);
-        when(employeeRepository.findById(1L)).thenReturn(Optional.of(emp));
+        when(employeeRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(emp));
 
         JobTitle newJob = new JobTitle();
         newJob.setJobId(20L);
@@ -306,6 +306,17 @@ class EmployeeServiceImplTest {
         verify(eventPublisher).publishEvent(any(EmployeePromotedEvent.class));
     }
 
+    @Test
+    void promote_nonActiveEmployee_throws() {
+        Employee emp = createActiveEmployee(1L);
+        emp.setEmploymentStatus("TERMINATED");
+        when(employeeRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(emp));
+
+        PromoteRequest request = new PromoteRequest(20L, new BigDecimal("90000"), LocalDate.now(), "Merit");
+
+        assertThrows(IllegalStateException.class, () -> service.promote(1L, request));
+    }
+
     // --- rehire (replaces PKG_EMPLOYEE.rehire_employee) ---
 
     @Test
@@ -318,6 +329,10 @@ class EmployeeServiceImplTest {
         dept.setDeptId(3L);
         when(departmentRepository.findByDeptIdAndActiveFlag(3L, "Y")).thenReturn(Optional.of(dept));
 
+        JobTitle job = new JobTitle();
+        job.setJobId(10L);
+        when(jobTitleRepository.findByJobIdAndActiveFlag(10L, "Y")).thenReturn(Optional.of(job));
+
         when(employeeRepository.save(any(Employee.class))).thenAnswer(i -> i.getArgument(0));
         when(historyRepository.save(any(EmployeeHistory.class))).thenAnswer(i -> i.getArgument(0));
 
@@ -327,6 +342,16 @@ class EmployeeServiceImplTest {
         assertEquals("ACTIVE", result.getEmploymentStatus());
         assertEquals("Y", result.getActiveFlag());
         assertNull(result.getTerminationDate());
+    }
+
+    @Test
+    void rehire_activeEmployee_throws() {
+        Employee emp = createActiveEmployee(1L);
+        when(employeeRepository.findById(1L)).thenReturn(Optional.of(emp));
+
+        RehireRequest request = new RehireRequest(LocalDate.now(), 3L, 10L, new BigDecimal("80000"));
+
+        assertThrows(IllegalStateException.class, () -> service.rehire(1L, request));
     }
 
     // --- getOrgChart (replaces PKG_EMPLOYEE.get_org_chart — recursive CTE) ---
