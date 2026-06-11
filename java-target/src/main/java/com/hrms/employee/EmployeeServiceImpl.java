@@ -294,6 +294,11 @@ public class EmployeeServiceImpl implements EmployeeService {
         Employee employee = employeeRepository.findById(empId)
                 .orElseThrow(() -> new EntityNotFoundException("Employee not found for rehire: " + empId));
 
+        if (!STATUS_TERMINATED.equals(employee.getEmploymentStatus())) {
+            throw new IllegalStateException(
+                    "Cannot rehire non-terminated employee. Status: " + employee.getEmploymentStatus());
+        }
+
         departmentRepository.findByDeptIdAndActiveFlag(request.deptId(), "Y")
                 .orElseThrow(() -> new EntityNotFoundException("Invalid or inactive department: " + request.deptId()));
 

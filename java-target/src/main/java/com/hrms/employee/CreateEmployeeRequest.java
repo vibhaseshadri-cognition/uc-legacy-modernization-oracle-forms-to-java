@@ -27,7 +27,6 @@ public record CreateEmployeeRequest(
     String phoneMobile,
 
     @NotNull(message = "Hire date is required")
-    @FutureOrPresent(message = "Hire date cannot be in the past")
     LocalDate hireDate,
 
     @NotNull(message = "Department is required")
