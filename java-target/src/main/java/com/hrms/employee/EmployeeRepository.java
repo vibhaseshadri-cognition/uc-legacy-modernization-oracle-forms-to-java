@@ -37,7 +37,12 @@ public interface EmployeeRepository extends JpaRepository<Employee, Long>, JpaSp
     @Query("SELECT e FROM Employee e WHERE e.deptId = :deptId AND e.employmentStatus = 'ACTIVE'")
     List<Employee> findActiveByDeptId(@Param("deptId") Long deptId);
 
-    @Query(value = "WITH RECURSIVE org_chart AS (" +
+    @Query(value = "WITH org_chart (EMP_ID, EMP_NUMBER, FIRST_NAME, MIDDLE_NAME, LAST_NAME, " +
+           "DATE_OF_BIRTH, GENDER, MARITAL_STATUS, NATIONALITY, SSN_ENCRYPTED, EMAIL, " +
+           "PHONE_WORK, PHONE_MOBILE, ADDRESS_LINE1, ADDRESS_LINE2, CITY, STATE_PROVINCE, " +
+           "POSTAL_CODE, COUNTRY_CODE, HIRE_DATE, TERMINATION_DATE, TERMINATION_REASON, " +
+           "DEPT_ID, JOB_ID, MANAGER_EMP_ID, LOCATION_CODE, EMPLOYMENT_TYPE, EMPLOYMENT_STATUS, " +
+           "NOTES, ACTIVE_FLAG, CREATED_BY, CREATED_DATE, MODIFIED_BY, MODIFIED_DATE, BASE_SALARY, depth) AS (" +
            "  SELECT e.*, 1 AS depth FROM HRMS.EMPLOYEES e WHERE e.EMP_ID = :rootEmpId " +
            "  UNION ALL " +
            "  SELECT e.*, oc.depth + 1 FROM HRMS.EMPLOYEES e " +
