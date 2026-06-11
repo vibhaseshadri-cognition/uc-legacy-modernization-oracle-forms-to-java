@@ -234,8 +234,13 @@ public class EmployeeServiceImpl implements EmployeeService {
 
     @Override
     public Employee promote(Long empId, PromoteRequest request) {
-        Employee employee = employeeRepository.findById(empId)
+        Employee employee = employeeRepository.findByIdForUpdate(empId)
                 .orElseThrow(() -> new EntityNotFoundException("Employee not found: " + empId));
+
+        if (!STATUS_ACTIVE.equals(employee.getEmploymentStatus())) {
+            throw new IllegalStateException(
+                    "Cannot promote non-active employee. Status: " + employee.getEmploymentStatus());
+        }
 
         Long oldJobId = employee.getJobId();
 
@@ -291,6 +296,9 @@ public class EmployeeServiceImpl implements EmployeeService {
 
         departmentRepository.findByDeptIdAndActiveFlag(request.deptId(), "Y")
                 .orElseThrow(() -> new EntityNotFoundException("Invalid or inactive department: " + request.deptId()));
+
+        jobTitleRepository.findByJobIdAndActiveFlag(request.jobId(), "Y")
+                .orElseThrow(() -> new EntityNotFoundException("Invalid or inactive job: " + request.jobId()));
 
         employee.setEmploymentStatus(STATUS_ACTIVE);
         employee.setHireDate(request.rehireDate());
